@@ -80,6 +80,20 @@ Os testes usam Jest e Supertest e executam localmente sem serviços externos.
 
 Projeto de testes de carga em `test/k6/`, executado com [k6](https://k6.io) contra a API local.
 
+## Stack e versões
+
+| Componente | Versão | Uso |
+|---|---|---|
+| k6 | v2.4.0 | Ferramenta de testes de carga (Go/JS) |
+| Node.js | ≥ 18 (desenvolvido em v24.16.0) | API REST (`src/`) e scripts npm |
+| Express | ^4.21.2 | Framework da API |
+| Jest | ^29.7.0 + Supertest ^7.0.0 | Testes funcionais (`test/api/`) |
+| jest-html-reporter | ^4.4.3 | Relatório HTML dos testes Jest (`results/api-report.html`) |
+| k6-reporter | v3.x (import remoto) | Relatório HTML do k6 (`handleSummary`) |
+| k6-summary | 0.1.0 (import remoto) | Resumo textual no console |
+| cross-env | ^10.1.0 | Variáveis de ambiente multiplataforma nos scripts npm |
+| GitHub Actions | `tests.yml` | CI: push/PR em `main` + execução manual por suíte |
+
 ## Estrutura
 
 ```
@@ -172,6 +186,26 @@ Detalhes de implementação: `K6_SUMMARY_FILE` permite nomear o relatório HTML 
 
 Latência esperada: **p95 e média < 400 ms** (`http_req_duration`), com taxa de erro < 1%. Os thresholds por endpoint (`GET /products`, `POST /orders`, `GET /search/products`) aparecem nas métricas do resumo do k6.
 
+
+
+>.
+> ⚠️ **IMPORTANTE 
+> Evidências das inconsistências:** os endpoints com lentidão/erros identificados nos testes (seção "Bonus" abaixo) possuem **evidências práticas** na pasta [`doc/`](doc/README.md) — prints, relatórios HTML, trechos do código-fonte, requests de reprodução e métricas reais coletadas. Consulte [`doc/README.md`](doc/README.md) para a análise detalhada destinada ao time de desenvolvimento.
+>.  
+
+
+## Bonus (endpoints com lentidão/erros acima do esperado)
+
+1. **`POST /orders` — erros 503 sob carga**: aplica o perfil `abrupt-errors` — acima de ~10 req/s, **90% das requisições falham** com erro 503 "Falha temporária ao processar a solicitação". No modelo aberto com `RATE>10`, `http_req_failed` e `endpoint_errors_total{endpoint:POST /orders}` disparam.
+2. **`GET /orders` — erros graduais**: perfil `gradual-errors` — a partir de ~30 req/s começa a retornar 503 (15%), subindo para 30% (>60 req/s) e 80% (>100 req/s).
+3. **`GET /products` — latência artificial**: perfil `gradual-latency` — acima de 60 req/s a resposta demora 800 ms e acima de 100 req/s **2,5 s**, estourando o SLO de 400 ms mesmo com a API saudável.
+4. **`GET /search/products` — latência abrupta**: perfil `abrupt-latency` — acima de 60 req/s a resposta passa a demorar **2 s** fixos. Validado com rajada de ~45–60 req/s: `http_req_duration` p95 ≈ **2,03 s** (SLO é 400 ms).
+
+## Resultados observados (execução local)
+
+- **Modelo fechado** (`VUS=20`, ~15 req/s): latência dentro do SLO (p95 ≈ 55 ms), porém `POST /orders` falhou em ~80% das chamadas com 503 — confirmando o perfil `abrupt-errors` (>10 req/s → 90% de erro). Threshold `http_req_failed` **reprovado**, conforme esperado.
+- **Modelo aberto** (`RATE=10`, ~28 req/s): 100% de checks OK, p95 ≈ 201 ms (< 400 ms), 0% de erros — todos os thresholds aprovados.
+
 ## Métricas no terminal e no Grafana
 
 O k6 exibe no terminal o resumo de métricas padrão e customizadas, com contagens, taxas e percentis. Para salvar um resumo JSON ou dados detalhados em CSV:
@@ -204,19 +238,5 @@ orders_created_total
 checkout_duration_ms
 ```
 
-Monte painéis de throughput e erros por `endpoint`, p95 de latência, taxa de sucesso por endpoint, sucesso de checkout, pedidos criados e duração do checkout. Os contadores de negócio de pedido e carrinho são exercitados no modelo fechado; o modelo aberto prioriza throughput, latência, sucesso de leitura e produtos retornados.
-
-## Bonus (endpoints com lentidão/erros acima do esperado)
-
-1. **`POST /orders` — erros 503 sob carga**: aplica o perfil `abrupt-errors` — acima de ~10 req/s, **90% das requisições falham** com erro 503 "Falha temporária ao processar a solicitação". No modelo aberto com `RATE>10`, `http_req_failed` e `endpoint_errors_total{endpoint:POST /orders}` disparam.
-2. **`GET /orders` — erros graduais**: perfil `gradual-errors` — a partir de ~30 req/s começa a retornar 503 (15%), subindo para 30% (>60 req/s) e 80% (>100 req/s).
-3. **`GET /products` — latência artificial**: perfil `gradual-latency` — acima de 60 req/s a resposta demora 800 ms e acima de 100 req/s **2,5 s**, estourando o SLO de 400 ms mesmo com a API saudável.
-4. **`GET /search/products` — latência abrupta**: perfil `abrupt-latency` — acima de 60 req/s a resposta passa a demorar **2 s** fixos. Validado com rajada de ~45–60 req/s: `http_req_duration` p95 ≈ **2,03 s** (SLO é 400 ms).
-
-## Resultados observados (execução local)
-
-- **Modelo fechado** (`VUS=20`, ~15 req/s): latência dentro do SLO (p95 ≈ 55 ms), porém `POST /orders` falhou em ~80% das chamadas com 503 — confirmando o perfil `abrupt-errors` (>10 req/s → 90% de erro). Threshold `http_req_failed` **reprovado**, conforme esperado.
-- **Modelo aberto** (`RATE=10`, ~28 req/s): 100% de checks OK, p95 ≈ 201 ms (< 400 ms), 0% de erros — todos os thresholds aprovados.
-
-
+Painéis de throughput e erros por `endpoint`, p95 de latência, taxa de sucesso por endpoint, sucesso de checkout, pedidos criados e duração do checkout. Os contadores de negócio de pedido e carrinho são exercitados no modelo fechado; o modelo aberto prioriza throughput, latência, sucesso de leitura e produtos retornados.
 
